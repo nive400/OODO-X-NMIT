@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dayflow HRMS - Login & Attendance</title>
+    <style>
+        body { font-family: Arial, sans-serif; background-color: #f4f6f9; display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; }
+        .card { background: white; padding: 30px; border-radius: 8px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); width: 100%; max-width: 500px; }
+        .card h2 { margin-bottom: 5px; color: #333; text-align: center; }
+        .card p.subtitle { text-align: center; color: #666; margin-bottom: 20px; font-size: 14px; }
+        .form-group { margin-bottom: 15px; }
+        .form-group label { display: block; margin-bottom: 5px; color: #666; font-size: 14px; }
+        .form-group input { width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; }
+        .btn { width: 100%; padding: 10px; background-color: #007bff; color: white; border: none; border-radius: 4px; font-size: 16px; cursor: pointer; margin-top: 5px; }
+        .btn-success { background-color: #28a745; }
+        .btn-danger { background-color: #dc3545; }
+        .btn-secondary { background-color: #6c757d; }
+        .btn:hover { opacity: 0.9; }
+        .error { color: red; font-size: 14px; margin-bottom: 15px; text-align: center; }
+        .btn-group { display: flex; gap: 10px; margin-bottom: 20px; }
+        table { width: 100%; border-collapse: collapse; margin-top: 15px; }
+        th, td { border: 1px solid #ddd; padding: 8px; text-align: center; font-size: 13px; }
+        th { background-color: #f2f2f2; }
+    </style>
+</head>
+<body>
+
+<div class="card" id="loginCard">
+    <h2>Dayflow HRMS</h2>
+    <p class="subtitle">Employee Login Portal</p>
+    <div id="errorMessage" class="error"></div>
+    <form id="loginForm">
+        <div class="form-group">
+            <label for="email">Email Address</label>
+            <input type="email" id="email" required placeholder="user@dayflow.com">
+        </div>
+        <div class="form-group">
+            <label for="password">Password</label>
+            <input type="password" id="password" required placeholder="••••••••">
+        </div>
+        <button type="submit" class="btn">Sign In</button>
+    </form>
+</div>
+
+<div class="card" id="dashboardCard" style="display: none;">
+    <h2 id="welcomeMsg">Welcome</h2>
+    <p class="subtitle" id="userRoleDetails"></p>
+    
+    <div class="btn-group">
+        <button class="btn btn-success" onclick="markAttendance('check-in')">Check In</button>
+        <button class="btn btn-danger" onclick="markAttendance('check-out')">Check Out</button>
+    </div>
+
+    <h3>Attendance Records</h3>
+    <table>
+        <thead>
+            <tr id="tableHeader">
+                <th>Date</th>
+                <th>Check In</th>
+                <th>Check Out</th>
+            </tr>
+        </thead>
+        <tbody id="attendanceTable">
+            <tr><td colspan="4">Loading records...</td></tr>
+        </tbody>
+    </table>
+
+    <button class="btn btn-secondary" onclick="logout()" style="margin-top: 20px;">Logout</button>
+</div>
+
+<script>
+    document.getElementById('loginForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const email = document.getElementById('email').value;
+        const password = document.getElementById('password').value;
+        const errorDiv = document.getElementById('errorMessage');
+
+        errorDiv.innerText = '';
+
+        try {
+            const response = await fetch('http://localhost:5000/api/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email, password })
+            });
+
+            const data = await response.json();
+
+            if (response.ok) {
+                localStorage.setItem('emp_id', data.employeeId);
+                localStorage.setItem('role', data.role);
+                localStorage.setItem('name', data.name);
+                
+                showDashboard();
+            } else {
+                errorDiv.innerText = data.message || 'Login failed';
+            }
+        } catch (err) {
+            errorDiv.innerText = 'Server error. Ensure Python backend is running.';
+        }
+    });
+
+    async function showDashboard() {
+        const empId = localStorage.getItem('emp_id');
+        const role = localStorage.getItem('role');
+        const name = localStorage.getItem('name');
+
+        document.getElementById('loginCard').style.display = 'none';
+        document.getElementById('dashboardCard').style.display = 'block';
+        
+        document.getElementById('welcomeMsg').innerText = name;
+        document.getElementById('userRoleDetails').innerText = `ID: ${empId} | Role: ${role}`;
+
+        const tableHeader = document.getElementById('tableHeader');
+        const tableBody = document.getElementById('attendanceTable');
+
+        if (role === 'Admin') {
+            tableHeader.innerHTML = `
+                <th>Employee</th>
+                <th>Date</th>
+                <th>Check In</th>
+                <th>Check Out</th>
+            `;
+
+            const response = await fetch('http://localhost:5000/api/attendance/admin/all-logs');
+            const logs = await response.json();
+            
+            if (logs.length === 0) {
+                tableBody.innerHTML = '<tr><td colspan="4">No employee logs found.</td></tr>';
+                return;
+            }
+
+            tableBody.innerHTML = logs.map(log => `
+                <tr>
+                    <td><b>${log.name}</b><br><small>(${log.employee_id})</small></td>
+                    <td>${log.date}</td>
+                    <td>${log.check_in}</td>
+                    <td>${log.check_out}</td>
+                </tr>
+            `).join('');
+        } else {
+            tableHeader.innerHTML = `
+                <th>Date</th>
+                <th>Check In</th>
+                <th>Check Out</th>
+            `;
+            fetchLogs(empId);
+        }
+    }
+
+    async function markAttendance(type) {
+        const empId = localStorage.getItem('emp_id');
+        const response = await fetch(`http://localhost:5000/api/attendance/${type}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ employeeId: empId })
+        });
+
+        const data = await response.json();
+        alert(data.message);
+        showDashboard();
+    }
+
+    async function fetchLogs(empId) {
+        const response = await fetch(`http://localhost:5000/api/attendance/logs/${empId}`);
+        const logs = await response.json();
+
+        const tableBody = document.getElementById('attendanceTable');
+        if (logs.length === 0) {
+            tableBody.innerHTML = '<tr><td colspan="3">No records found.</td></tr>';
+            return;
+        }
+
+        tableBody.innerHTML = logs.map(log => `
+            <tr>
+                <td>${log.date}</td>
+                <td>${log.check_in}</td>
+                <td>${log.check_out}</td>
+            </tr>
+        `).join('');
+    }
+
+    function logout() {
+        localStorage.clear();
+        document.getElementById('dashboardCard').style.display = 'none';
+        document.getElementById('loginCard').style.display = 'block';
+    }
+
+    if (localStorage.getItem('emp_id')) {
+        showDashboard();
+    }
+</script>
+
+</body>
+</html>
