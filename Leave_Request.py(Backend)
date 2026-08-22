@@ -1,0 +1,237 @@
+from flask import Flask, request, jsonify, render_template
+from flask_cors import CORS
+import sqlite3
+import jwt
+import datetime
+
+app = Flask(__name__)
+CORS(app)
+
+SECRET_KEY = "dayflow-secret-key"
+DATABASE_FILE = "dayflow.db"
+
+def init_db():
+    conn = sqlite3.connect(DATABASE_FILE)
+    cursor = conn.cursor()
+    
+    # Drop existing tables to refresh database structure
+    cursor.execute("DROP TABLE IF EXISTS users")
+    cursor.execute("DROP TABLE IF EXISTS attendance")
+    cursor.execute("DROP TABLE IF EXISTS leaves")
+
+    # Create Users Table
+    cursor.execute('''
+        CREATE TABLE users (
+            email TEXT PRIMARY KEY,
+            password TEXT NOT NULL,
+            name TEXT NOT NULL,
+            role TEXT NOT NULL,
+            employee_id TEXT UNIQUE NOT NULL
+        )
+    ''')
+
+    # Create Attendance Table
+    cursor.execute('''
+        CREATE TABLE attendance (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            employee_id TEXT NOT NULL,
+            date TEXT NOT NULL,
+            check_in TEXT NOT NULL,
+            check_out TEXT DEFAULT '--:--',
+            FOREIGN KEY (employee_id) REFERENCES users (employee_id)
+        )
+    ''')
+
+    # Create Leaves Table
+    cursor.execute('''
+        CREATE TABLE leaves (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            employee_id TEXT NOT NULL,
+            leave_date TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            applied_on TEXT NOT NULL,
+            FOREIGN KEY (employee_id) REFERENCES users (employee_id)
+        )
+    ''')
+
+    # Seed 1 Admin and 3 Employees
+    users_data = [
+        ('admin@dayflow.com', 'admin123', 'Sarah Jenkins (HR)', 'Admin', 'EMP001'),
+        ('emp1@dayflow.com', 'emp123', 'Alex Rivera', 'Employee', 'EMP002'),
+        ('emp2@dayflow.com', 'emp123', 'Michael Chen', 'Employee', 'EMP003'),
+        ('emp3@dayflow.com', 'emp123', 'Sophia Patel', 'Employee', 'EMP004')
+    ]
+
+    cursor.executemany("INSERT INTO users VALUES (?, ?, ?, ?, ?)", users_data)
+
+    conn.commit()
+    conn.close()
+
+init_db()
+
+def get_db_connection():
+    conn = sqlite3.connect(DATABASE_FILE)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+@app.route('/')
+def home():
+    return render_template('index.html')
+
+@app.route('/api/login', methods=['POST'])
+def login():
+    try:
+        data = request.get_json()
+        email = data.get('email')
+        password = data.get('password')
+
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM users WHERE email = ? AND password = ?", (email, password))
+        user = cursor.fetchone()
+        conn.close()
+
+        if not user:
+            return jsonify({"message": "Invalid email or password"}), 401
+
+        token = jwt.encode({
+            'email': user['email'],
+            'role': user['role'],
+            'employee_id': user['employee_id'],
+            'exp': datetime.datetime.utcnow() + datetime.timedelta(hours=12)
+        }, SECRET_KEY, algorithm="HS256")
+
+        return jsonify({
+            "message": "Login successful",
+            "token": token,
+            "name": user['name'],
+            "role": user['role'],
+            "employeeId": user['employee_id']
+        }), 200
+    except Exception as e:
+        return jsonify({"message": f"Server error: {str(e)}"}), 500
+
+@app.route('/api/attendance/check-in', methods=['POST'])
+def check_in():
+    data = request.get_json()
+    emp_id = data.get('employeeId')
+    
+    if not emp_id:
+        return jsonify({"message": "Employee ID required"}), 400
+
+    today = datetime.datetime.now().strftime("%Y-%m-%d")
+    now_time = datetime.datetime.now().strftime("%I:%M:%S %p")
+
+    conn = get_db_connection()
+    cursor = conn.cursor()
+
+    cursor.execute("SELECT * FROM attendance WHERE employee_id = ? AND date = ?", (emp_id, today))
+    if cursor.fetchone():
+        conn.close()
+        return jsonify({"message": "Already checked in today!"}), 400
+
+    cursor.execute(
+        "INSERT INTO attendance (employee_id, date, check_in, check_out) VALUES (?, ?, ?, '--:--')",
+        (emp_id, today, now_time)
+    )
+    conn.commit()
+    conn.close()
+
+    return jsonify({"message": f"Checked in successfully at {now_time}"}), 200
+
+@app.route('/api/attendance/check-out', methods=['POST'])
+def check_out():
+    data = request.get_json()
+    emp_id = data.get('employeeId')
+
+    today = datetime.datetime.now().strftime("%Y-%m-%d")
+    now_time = datetime.datetime.now().strftime("%I:%M:%S %p")
+
+    conn = get_db_connection()
+    cursor = conn.cursor()
+
+    cursor.execute("SELECT * FROM attendance WHERE employee_id = ? AND date = ?", (emp_id, today))
+    record = cursor.fetchone()
+
+    if not record:
+        conn.close()
+        return jsonify({"message": "Must check in before checking out!"}), 400
+
+    if record['check_out'] != "--:--":
+        conn.close()
+        return jsonify({"message": "Already checked out today!"}), 400
+
+    cursor.execute(
+        "UPDATE attendance SET check_out = ? WHERE employee_id = ? AND date = ?",
+        (now_time, emp_id, today)
+    )
+    conn.commit()
+    conn.close()
+
+    return jsonify({"message": f"Checked out successfully at {now_time}"}), 200
+
+@app.route('/api/attendance/logs/<emp_id>', methods=['GET'])
+def get_logs(emp_id):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT date, check_in, check_out FROM attendance WHERE employee_id = ?", (emp_id,))
+    logs = [dict(row) for row in cursor.fetchall()]
+    conn.close()
+    return jsonify(logs), 200
+
+@app.route('/api/attendance/admin/all-logs', methods=['GET'])
+def get_all_logs():
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute('''
+        SELECT users.name, users.employee_id, attendance.date, attendance.check_in, attendance.check_out 
+        FROM attendance 
+        JOIN users ON attendance.employee_id = users.employee_id
+    ''')
+    all_logs = [dict(row) for row in cursor.fetchall()]
+    conn.close()
+    return jsonify(all_logs), 200
+
+# --- LEAVE MANAGEMENT ROUTES ---
+
+@app.route('/api/leave/apply', methods=['POST'])
+def apply_leave():
+    data = request.get_json()
+    emp_id = data.get('employeeId')
+    leave_date = data.get('leaveDate')
+    reason = data.get('reason')
+
+    if not emp_id or not leave_date or not reason:
+        return jsonify({"message": "All fields are required"}), 400
+
+    applied_on = datetime.datetime.now().strftime("%Y-%m-%d %I:%M %p")
+
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        "INSERT INTO leaves (employee_id, leave_date, reason, applied_on) VALUES (?, ?, ?, ?)",
+        (emp_id, leave_date, reason, applied_on)
+    )
+    conn.commit()
+    conn.close()
+
+    return jsonify({"message": "Leave application submitted successfully!"}), 200
+
+@app.route('/api/leave/admin/all-requests', methods=['GET'])
+def get_all_leaves():
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute('''
+        SELECT users.name, users.employee_id, leaves.leave_date, leaves.reason, leaves.applied_on 
+        FROM leaves 
+        JOIN users ON leaves.employee_id = users.employee_id
+        ORDER BY leaves.id DESC
+    ''')
+    leaves = [dict(row) for row in cursor.fetchall()]
+    conn.close()
+    return jsonify(leaves), 200
+
+if __name__ == '__main__':
+    print("\n--- Dayflow HRMS Backend Running ---")
+    print("Open this URL in your browser: http://127.0.0.1:5000\n")
+    app.run(host='0.0.0.0', port=5000, debug=True)
