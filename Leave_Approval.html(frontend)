@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dayflow HRMS - Leave Management</title>
+    <style>
+        body { font-family: Arial, sans-serif; background-color: #f4f6f9; display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; padding: 20px 0; }
+        .card { background: white; padding: 30px; border-radius: 8px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); width: 100%; max-width: 750px; }
+        .card h2 { margin-bottom: 5px; color: #333; text-align: center; }
+        .subtitle { text-align: center; color: #666; margin-bottom: 20px; font-size: 14px; }
+        .form-group { margin-bottom: 15px; }
+        .form-group label { display: block; margin-bottom: 5px; color: #666; font-size: 14px; }
+        .form-group input, .form-group textarea { width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; }
+        .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; }
+        .btn { width: 100%; padding: 10px; background-color: #007bff; color: white; border: none; border-radius: 4px; font-size: 16px; cursor: pointer; margin-top: 5px; }
+        .btn-sm { width: auto; padding: 4px 8px; font-size: 12px; margin: 2px; }
+        .btn-success { background-color: #28a745; }
+        .btn-danger { background-color: #dc3545; }
+        .btn-secondary { background-color: #6c757d; }
+        .btn-warning { background-color: #ffc107; color: #212529; }
+        .error { color: red; font-size: 14px; margin-bottom: 15px; text-align: center; }
+        .btn-group { display: flex; gap: 10px; margin-bottom: 20px; }
+        table { width: 100%; border-collapse: collapse; margin-top: 10px; margin-bottom: 20px; }
+        th, td { border: 1px solid #ddd; padding: 8px; text-align: center; font-size: 13px; }
+        th { background-color: #f2f2f2; }
+        .section-box { border-top: 2px solid #eee; padding-top: 15px; margin-top: 20px; }
+        .badge { padding: 4px 8px; border-radius: 4px; font-weight: bold; font-size: 11px; }
+        .badge-pending { background-color: #ffeba2; color: #856404; }
+        .badge-approved { background-color: #d4edda; color: #155724; }
+        .badge-disapproved { background-color: #f8d7da; color: #721c24; }
+        .days-input { width: 50px; padding: 4px; text-align: center; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+<div class="card" id="loginCard">
+    <h2>Dayflow HRMS</h2>
+    <p class="subtitle">Employee Login Portal</p>
+    <div id="errorMessage" class="error"></div>
+    <form id="loginForm">
+        <div class="form-group">
+            <label for="email">Email</label>
+            <input type="email" id="email" required placeholder="emp1@dayflow.com">
+        </div>
+        <div class="form-group">
+            <label for="password">Password</label>
+            <input type="password" id="password" required placeholder="••••••••">
+        </div>
+        <button type="submit" class="btn">Sign In</button>
+    </form>
+</div>
+
+<div class="card" id="dashboardCard" style="display: none;">
+    <h2 id="welcomeMsg">Welcome</h2>
+    <p class="subtitle" id="userRoleDetails"></p>
+    
+    <div id="employeeAttendanceSection">
+        <div class="btn-group">
+            <button class="btn btn-success" onclick="markAttendance('check-in')">Check In</button>
+            <button class="btn btn-danger" onclick="markAttendance('check-out')">Check Out</button>
+        </div>
+    </div>
+
+    <h3>Attendance Records</h3>
+    <table>
+        <thead>
+            <tr id="tableHeader">
+                <th>Date</th><th>Check In</th><th>Check Out</th>
+            </tr>
+        </thead>
+        <tbody id="attendanceTable">
+            <tr><td colspan="4">Loading...</td></tr>
+        </tbody>
+    </table>
+
+    <!-- Employee Leave Request Section -->
+    <div id="employeeLeaveSection" class="section-box">
+        <h3>Apply for Leave</h3>
+        <form id="leaveForm">
+            <div class="grid-2">
+                <div class="form-group">
+                    <label for="startDate">Start Date</label>
+                    <input type="date" id="startDate" required onchange="calculateDays()">
+                </div>
+                <div class="form-group">
+                    <label for="endDate">End Date</label>
+                    <input type="date" id="endDate" required onchange="calculateDays()">
+                </div>
+            </div>
+            <p id="daysCountText" style="font-weight: bold; color: #007bff; margin: -5px 0 10px 0;">Total Leave Days: 0</p>
+            <div class="form-group">
+                <label for="reason">Reason for Leave</label>
+                <textarea id="reason" rows="2" placeholder="Reason..." required></textarea>
+            </div>
+            <button type="submit" class="btn btn-warning">Submit Request</button>
+        </form>
+
+        <h3 style="margin-top: 25px;">My Leave Applications</h3>
+        <table>
+            <thead>
+                <tr>
+                    <th>Dates</th>
+                    <th>Requested</th>
+                    <th>Approved</th>
+                    <th>Reason</th>
+                    <th>Status</th>
+                </tr>
+            </thead>
+            <tbody id="employeeLeaveTable">
+                <tr><td colspan="5">Loading...</td></tr>
+            </tbody>
+        </table>
+    </div>
+
+    <!-- Admin Leave Approvals -->
+    <div id="adminLeaveSection" class="section-box" style="display: none;">
+        <h3>Employee Leave Requests</h3>
+        <table>
+            <thead>
+                <tr>
+                    <th>Employee</th>
+                    <th>Dates</th>
+                    <th>Req. Days</th>
+                    <th>Reason</th>
+                    <th>Status</th>
+                    <th>Approve Days & Action</th>
+                </tr>
+            </thead>
+            <tbody id="adminLeaveTable">
+                <tr><td colspan="6">Loading...</td></tr>
+            </tbody>
+        </table>
+    </div>
+
+    <button class="btn btn-secondary" onclick="logout()" style="margin-top: 20px;">Logout</button>
+</div>
+
+<script>
+    const API_BASE = 'http://127.0.0.1:5000';
+
+    const todayStr = new Date().toISOString().split('T')[0];
+    document.getElementById('startDate').min = todayStr;
+    document.getElementById('endDate').min = todayStr;
+
+    function calculateDays() {
+        const startVal = document.getElementById('startDate').value;
+        const endVal = document.getElementById('endDate').value;
+        const text = document.getElementById('daysCountText');
+
+        if (startVal && endVal) {
+            const start = new Date(startVal);
+            const end = new Date(endVal);
+            
+            if (end < start) {
+                text.innerText = "End Date cannot be before Start Date!";
+                text.style.color = "red";
+                return 0;
+            }
+
+            const diffTime = Math.abs(end - start);
+            const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24)) + 1;
+            text.innerText = `Total Leave Days: ${diffDays}`;
+            text.style.color = "#007bff";
+            return diffDays;
+        }
+        text.innerText = "Total Leave Days: 0";
+        return 0;
+    }
+
+    document.getElementById('loginForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const email = document.getElementById('email').value;
+        const password = document.getElementById('password').value;
+
+        try {
+            const response = await fetch(`${API_BASE}/api/login`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email, password })
+            });
+
+            const data = await response.json();
+            if (response.ok) {
+                localStorage.setItem('emp_id', data.employeeId);
+                localStorage.setItem('role', data.role);
+                localStorage.setItem('name', data.name);
+                showDashboard();
+            } else {
+                document.getElementById('errorMessage').innerText = data.message;
+            }
+        } catch (err) {
+            document.getElementById('errorMessage').innerText = 'Server error.';
+        }
+    });
+
+    async function showDashboard() {
+        const empId = localStorage.getItem('emp_id');
+        const role = localStorage.getItem('role');
+        const name = localStorage.getItem('name');
+
+        document.getElementById('loginCard').style.display = 'none';
+        document.getElementById('dashboardCard').style.display = 'block';
+        document.getElementById('welcomeMsg').innerText = name;
+        document.getElementById('userRoleDetails').innerText = `ID: ${empId} | Role: ${role}`;
+
+        if (role === 'Admin') {
+            document.getElementById('employeeLeaveSection').style.display = 'none';
+            document.getElementById('adminLeaveSection').style.display = 'block';
+            document.getElementById('tableHeader').innerHTML = `<th>Employee</th><th>Date</th><th>Check In</th><th>Check Out</th>`;
+            
+            fetchAdminAttendance();
+            fetchAdminLeaves();
+        } else {
+            document.getElementById('employeeLeaveSection').style.display = 'block';
+            document.getElementById('adminLeaveSection').style.display = 'none';
+            document.getElementById('tableHeader').innerHTML = `<th>Date</th><th>Check In</th><th>Check Out</th>`;
+            
+            fetchLogs(empId);
+            fetchEmployeeLeaves(empId);
+        }
+    }
+
+    document.getElementById('leaveForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const empId = localStorage.getItem('emp_id');
+        const startDate = document.getElementById('startDate').value;
+        const endDate = document.getElementById('endDate').value;
+        const requestedDays = calculateDays();
+        const reason = document.getElementById('reason').value;
+
+        if (requestedDays <= 0) {
+            alert('Please select valid start and end dates.');
+            return;
+        }
+
+        try {
+            const response = await fetch(`${API_BASE}/api/leave/apply`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ employeeId: empId, startDate, endDate, requestedDays, reason })
+            });
+            const data = await response.json();
+            alert(data.message);
+            if (response.ok) {
+                document.getElementById('leaveForm').reset();
+                calculateDays();
+                fetchEmployeeLeaves(empId);
+            }
+        } catch (err) {
+            alert('Failed to submit leave.');
+        }
+    });
+
+    async function fetchEmployeeLeaves(empId) {
+        const tableBody = document.getElementById('employeeLeaveTable');
+        const res = await fetch(`${API_BASE}/api/leave/employee/${empId}`);
+        const leaves = await res.json();
+
+        if (leaves.length === 0) {
+            tableBody.innerHTML = '<tr><td colspan="5">No applications found.</td></tr>';
+            return;
+        }
+
+        tableBody.innerHTML = leaves.map(l => `
+            <tr>
+                <td>${l.start_date} to ${l.end_date}</td>
+                <td>${l.requested_days} day(s)</td>
+                <td><b>${l.approved_days} day(s)</b></td>
+                <td>${l.reason}</td>
+                <td><span class="badge badge-${l.status.toLowerCase()}">${l.status}</span></td>
+            </tr>
+        `).join('');
+    }
+
+    async function fetchAdminLeaves() {
+        const tableBody = document.getElementById('adminLeaveTable');
+        const res = await fetch(`${API_BASE}/api/leave/admin/all-requests`);
+        const leaves = await res.json();
+
+        if (leaves.length === 0) {
+            tableBody.innerHTML = '<tr><td colspan="6">No requests found.</td></tr>';
+            return;
+        }
+
+        tableBody.innerHTML = leaves.map(l => {
+            let actionBlock = '-';
+            if (l.status === 'Pending') {
+                actionBlock = `
+                    <input type="number" id="app_days_${l.id}" class="days-input" min="1" max="${l.requested_days}" value="${l.requested_days}">
+                    <button class="btn btn-sm btn-success" onclick="updateStatus(${l.id}, 'Approved')">Approve</button>
+                    <button class="btn btn-sm btn-danger" onclick="updateStatus(${l.id}, 'Disapproved')">Disapprove</button>
+                `;
+            }
+
+            return `
+                <tr>
+                    <td><b>${l.name}</b><br><small>(${l.employee_id})</small></td>
+                    <td>${l.start_date}<br>to ${l.end_date}</td>
+                    <td>${l.requested_days} day(s)</td>
+                    <td>${l.reason}</td>
+                    <td><span class="badge badge-${l.status.toLowerCase()}">${l.status}</span></td>
+                    <td>${actionBlock}</td>
+                </tr>
+            `;
+        }).join('');
+    }
+
+    async function updateStatus(leaveId, status) {
+        let approvedDays = 0;
+        if (status === 'Approved') {
+            const inputElem = document.getElementById(`app_days_${leaveId}`);
+            approvedDays = parseInt(inputElem.value) || 1;
+            const maxDays = parseInt(inputElem.getAttribute('max'));
+
+            if (approvedDays > maxDays) {
+                alert(`Error: You cannot approve ${approvedDays} days. The employee only requested ${maxDays} day(s).`);
+                return;
+            }
+
+            if (approvedDays < 1) {
+                alert('Error: Approved days must be at least 1.');
+                return;
+            }
+        }
+
+        const res = await fetch(`${API_BASE}/api/leave/admin/update-status`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ leaveId, status, approvedDays })
+        });
+        
+        const data = await res.json();
+        alert(data.message);
+        fetchAdminLeaves();
+    }
+
+    async function markAttendance(type) {
+        const empId = localStorage.getItem('emp_id');
+        const res = await fetch(`${API_BASE}/api/attendance/${type}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ employeeId: empId })
+        });
+        const data = await res.json();
+        alert(data.message);
+        showDashboard();
+    }
+
+    async function fetchLogs(empId) {
+        const res = await fetch(`${API_BASE}/api/attendance/logs/${empId}`);
+        const logs = await res.json();
+        document.getElementById('attendanceTable').innerHTML = logs.map(l => `<tr><td>${l.date}</td><td>${l.check_in}</td><td>${l.check_out}</td></tr>`).join('');
+    }
+
+    async function fetchAdminAttendance() {
+        const res = await fetch(`${API_BASE}/api/attendance/admin/all-logs`);
+        const logs = await res.json();
+        document.getElementById('attendanceTable').innerHTML = logs.map(l => `<tr><td><b>${l.name}</b> (${l.employee_id})</td><td>${l.date}</td><td>${l.check_in}</td><td>${l.check_out}</td></tr>`).join('');
+    }
+
+    function logout() {
+        localStorage.clear();
+        document.getElementById('dashboardCard').style.display = 'none';
+        document.getElementById('loginCard').style.display = 'block';
+    }
+
+    if (localStorage.getItem('emp_id')) showDashboard();
+</script>
+
+</body>
+</html>
